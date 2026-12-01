@@ -68,6 +68,9 @@ There's no QNX target in hosted CI, so you can try the pipeline on plain Linux w
 
 ## Who stole the deadline?
 
+![Who stole the deadline? Real QNX 8.0 kernel trace: the logger (priority 60) holds CPU 0 while the 5 ms controller is ready but not running](docs/img/qnx-timeline.svg)
+<sub>Real output from QNX 8.0 in QEMU: 200 of 200 missed deadlines attributed to `logger`, ≈ 8.01 ms per miss.</sub>
+
 Knowing that a deadline was missed is half the job. The other half is finding out *why*, and that usually means reproducing the problem, recording a kernel trace by hand, and scrolling through thousands of scheduler events. deadline-ci does that part automatically:
 
 1. On QNX, `deadline.h` stamps every missed deadline with `ClockCycles()`. That's the same clock the QNX kernel trace uses.
