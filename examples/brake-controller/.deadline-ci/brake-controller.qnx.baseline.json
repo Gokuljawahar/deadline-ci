@@ -1,0 +1,118 @@
+{
+  "schema": "deadline-ci/results-1",
+  "program": "brake-controller",
+  "platform": {
+    "os": "QNX",
+    "release": "8.0.0",
+    "machine": "x86pc",
+    "tick_ns": 1000000
+  },
+  "runs": 3,
+  "noise": {
+    "p50_ns": 696658,
+    "p99_ns": 1851579,
+    "max_ns": 2245625,
+    "spread_ns": 1154921,
+    "priority_applied": true
+  },
+  "tasks": {
+    "controller": {
+      "priority": 50,
+      "period_ns": 5000000,
+      "priority_applied": true,
+      "samples": 2000,
+      "median": {
+        "lateness_ns": {
+          "min": 285469,
+          "mean": 407426,
+          "p50": 313966,
+          "p90": 985565,
+          "p99": 1600628,
+          "p999": 2032658,
+          "max": 2061257
+        },
+        "response_ns": {
+          "min": 888570,
+          "mean": 1016375,
+          "p50": 923541,
+          "p90": 1597079,
+          "p99": 2217710,
+          "p999": 2652245,
+          "max": 2681415
+        }
+      },
+      "missed_deadlines": 0,
+      "skipped_releases": 0,
+      "lateness_ns": {
+        "min": 383533,
+        "mean": 648037,
+        "p50": 456005,
+        "p90": 1226339,
+        "p99": 1653250,
+        "p999": 2037674,
+        "max": 2222367
+      },
+      "response_ns": {
+        "min": 986965,
+        "mean": 1258399,
+        "p50": 1067796,
+        "p90": 1837739,
+        "p99": 2266576,
+        "p999": 2655528,
+        "max": 2839870
+      }
+    },
+    "logger": {
+      "priority": 10,
+      "period_ns": 50000000,
+      "priority_applied": true,
+      "samples": 200,
+      "median": {
+        "lateness_ns": {
+          "min": 896370,
+          "mean": 1060313,
+          "p50": 936848,
+          "p90": 1606729,
+          "p99": 2161114,
+          "p999": 2653064,
+          "max": 2653064
+        },
+        "response_ns": {
+          "min": 8896421,
+          "mean": 9065460,
+          "p50": 8936920,
+          "p90": 9606871,
+          "p99": 10161246,
+          "p999": 10849346,
+          "max": 10849346
+        }
+      },
+      "missed_deadlines": 0,
+      "skipped_releases": 0,
+      "lateness_ns": {
+        "min": 978077,
+        "mean": 1282952,
+        "p50": 1077427,
+        "p90": 1800821,
+        "p99": 2283945,
+        "p999": 2668301,
+        "max": 2668301
+      },
+      "response_ns": {
+        "min": 8978209,
+        "mean": 9284662,
+        "p50": 9077679,
+        "p90": 9800952,
+        "p99": 10848334,
+        "p999": 10976678,
+        "max": 10976678
+      }
+    }
+  },
+  "meta": {
+    "target": "qnx",
+    "commit": "7f0676f",
+    "tool_version": "0.1.0",
+    "when": "2026-12-01T17:37:49+00:00"
+  }
+}
