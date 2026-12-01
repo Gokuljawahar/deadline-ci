@@ -1,0 +1,152 @@
+"""deadline-ci command line: unit tests for time."""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from . import __version__, config, report
+from .check import evaluate
+from .results import aggregate
+from .runner import RunError, build, log, make_target
+
+
+def _git_sha() -> str | None:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except Exception:
+        return None
+
+
+def _load_json(path) -> dict | None:
+    p = Path(path)
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def _emit(cfg, outcome, args) -> int:
+    print(report.text(cfg, outcome))
+    md = report.markdown(cfg, outcome)
+    if args.report:
+        Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.report).write_text(md)
+        log(f"markdown report written to {args.report}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(md)
+    return 0 if outcome.passed else 1
+
+
+def cmd_run(args) -> int:
+    cfg = config.load(args.config, args.target)
+    if args.host:
+        cfg.target["host"] = args.host
+    if args.repeat:
+        cfg.repeat = args.repeat
+    if args.no_probe:
+        cfg.probe_args = None
+
+    bins = build(cfg, Path(args.build_dir))
+    if args.build_only:
+        log(f"built: {', '.join(str(b) for b in bins.values())}")
+        return 0
+
+    tgt = make_target(cfg)
+    tgt.upload(bins)
+    probe = None
+    if "probe" in bins:
+        log("measuring environment noise (rtprobe)…")
+        probe = tgt.run("rtprobe", bins["probe"], cfg.probe_args)
+    runs = []
+    for n in range(cfg.repeat):
+        log(f"run {n + 1}/{cfg.repeat}: {cfg.output} {' '.join(cfg.run_args)}")
+        runs.append(tgt.run(cfg.output, bins["app"], cfg.run_args))
+
+    results = aggregate(runs, probe, meta={
+        "target": cfg.target_name, "commit": _git_sha(), "tool_version": __version__,
+        "when": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+    })
+    out = Path(args.out or f".deadline-ci/{cfg.program}.{cfg.target_name}.results.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(results, indent=2))
+    log(f"results written to {out}")
+
+    baseline = None if args.update_baseline else (_load_json(cfg.baseline) if cfg.baseline else None)
+    outcome = evaluate(cfg, results, baseline)
+    rc = _emit(cfg, outcome, args)
+
+    if args.update_baseline and cfg.baseline:
+        cfg.baseline.parent.mkdir(parents=True, exist_ok=True)
+        cfg.baseline.write_text(json.dumps({k: v for k, v in results.items() if k != "raw"}, indent=2))
+        log(f"baseline updated: {cfg.baseline}")
+    return rc
+
+
+def cmd_check(args) -> int:
+    cfg = config.load(args.config, args.target)
+    results = _load_json(args.results)
+    if results is None:
+        raise RunError(f"no results file at {args.results}")
+    bpath = args.baseline or cfg.baseline
+    baseline = _load_json(bpath) if bpath else None
+    return _emit(cfg, evaluate(cfg, results, baseline), args)
+
+
+def cmd_baseline(args) -> int:
+    cfg = config.load(args.config, args.target)
+    results = _load_json(args.results)
+    if results is None or not cfg.baseline:
+        raise RunError("need a results file and regression.baseline in the config")
+    cfg.baseline.parent.mkdir(parents=True, exist_ok=True)
+    cfg.baseline.write_text(json.dumps({k: v for k, v in results.items() if k != "raw"}, indent=2))
+    log(f"baseline written to {cfg.baseline}")
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="deadline-ci", description="Unit tests for time on QNX 8.0.")
+    ap.add_argument("--version", action="version", version=f"deadline-ci {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def common(p):
+        p.add_argument("-c", "--config", default="deadline.yaml", help="timing contracts file")
+        p.add_argument("-t", "--target", default="qnx", help="target from the config (default: qnx; 'local' = this Linux host)")
+        p.add_argument("--report", help="also write a markdown report to this path")
+
+    r = sub.add_parser("run", help="build, run on the target, check contracts")
+    common(r)
+    r.add_argument("--host", help="override target SSH host, e.g. root@169.254.33.17")
+    r.add_argument("--repeat", type=int, help="override number of runs")
+    r.add_argument("--out", help="results JSON path")
+    r.add_argument("--build-dir", default=".deadline-ci/build")
+    r.add_argument("--build-only", action="store_true")
+    r.add_argument("--no-probe", action="store_true", help="skip the environment noise probe")
+    r.add_argument("--update-baseline", action="store_true", help="save these results as the new baseline")
+    r.set_defaults(func=cmd_run)
+
+    c = sub.add_parser("check", help="check an existing results file")
+    common(c)
+    c.add_argument("results")
+    c.add_argument("--baseline")
+    c.set_defaults(func=cmd_check)
+
+    b = sub.add_parser("baseline", help="store a results file as the regression baseline")
+    common(b)
+    b.add_argument("results")
+    b.set_defaults(func=cmd_baseline)
+
+    args = ap.parse_args(argv)
+    try:
+        return args.func(args)
+    except (RunError, ValueError, FileNotFoundError) as e:
+        print(f"deadline-ci: error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

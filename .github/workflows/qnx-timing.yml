@@ -1,0 +1,57 @@
+# The real check: build for QNX 8.0, run on a QNX target, enforce timing contracts.
+#
+# Runs on a self-hosted runner (labels: self-hosted, qnx) that has:
+#   - QNX SDP 8.0 installed (QNX_SDP defaults to ~/qnx800) — the license stays on that machine
+#   - a QNX 8.0 target reachable over SSH (QEMU via mkqnximage, or a board) — see docs/SETUP.md
+name: qnx-timing
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  timing:
+    # Never run code from forks on your own machine.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, qnx]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install deadline-ci
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+
+      - name: QNX target reachable
+        run: ssh -o BatchMode=yes -o ConnectTimeout=5 "${QNX_TARGET_HOST:-root@169.254.33.17}" uname -a
+
+      - name: Timing contracts on QNX 8.0
+        run: |
+          source "${QNX_SDP:-$HOME/qnx800}/qnxsdp-env.sh"
+          .venv/bin/deadline-ci run \
+            -c examples/brake-controller/deadline.yaml -t qnx \
+            --host "${QNX_TARGET_HOST:-root@169.254.33.17}" \
+            --report deadline-report.md
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deadline-ci-results
+          path: |
+            .deadline-ci/*.json
+            deadline-report.md
+          if-no-files-found: ignore
+
+      - name: Post report on the pull request
+        if: always() && github.event_name == 'pull_request' && hashFiles('deadline-report.md') != ''
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: deadline-ci
+          path: deadline-report.md

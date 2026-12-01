@@ -1,0 +1,22 @@
+# Runs on GitHub's hosted Linux machines: unit tests + a Linux timing smoke test.
+# The real QNX 8.0 timing check runs in qnx-timing.yml on a self-hosted runner.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deadline-ci
+        run: pip install -e .
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Timing smoke test (Linux, loose limits)
+        run: deadline-ci run -c examples/brake-controller/deadline.yaml -t local --repeat 1

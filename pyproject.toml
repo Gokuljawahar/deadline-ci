@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deadline-ci"
+version = "0.1.0"
+description = "Unit tests for time: timing contracts for QNX 8.0 real-time code, checked in CI."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["PyYAML>=5.4"]
+
+[project.scripts]
+deadline-ci = "deadline_ci.cli:main"
+
+[tool.setuptools]
+packages = ["deadline_ci"]

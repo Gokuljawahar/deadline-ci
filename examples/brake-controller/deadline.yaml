@@ -1,0 +1,49 @@
+# Timing contracts for the brake-controller demo.
+#
+#   deadline-ci run -c examples/brake-controller/deadline.yaml            # on QNX (QEMU or board)
+#   deadline-ci run -c examples/brake-controller/deadline.yaml -t local   # Linux smoke test
+#
+# Limits are tuned for QNX 8.0 in QEMU on a laptop: the default 1 ms clock tick puts a
+# floor of ~1 ms under wake-up lateness, so contracts focus on what matters for a
+# 5 ms control loop: no missed deadlines, and enough headroom in the worst case.
+
+program: brake-controller
+
+build:
+  sources: [brake_controller.c]      # relative to this file
+  includes: [.]                      # deadline-ci's own include/ is always added
+  output: brake_controller
+
+run:
+  args: [--duration-s, "10"]
+  repeat: 3                          # results are judged on the worst run
+
+noise_probe:                         # measures the environment before the real test
+  args: [--period-us, "5000", --loops, "1000", --cpu, "0"]
+
+contracts:
+  controller:
+    missed_deadlines: 0
+    p99_lateness: 2ms
+    max_response: 4500us             # leave 10% headroom before the 5 ms deadline
+  logger:
+    missed_deadlines: 0
+    max_response: 40ms
+
+regression:
+  baseline: .deadline-ci/brake-controller.{target}.baseline.json   # one per target
+  tolerance: 25%                     # plus the measured noise spread of the environment
+
+targets:
+  qnx:
+    host: root@169.254.33.17
+    arch: x86_64
+    remote_dir: /tmp/deadline-ci
+  local:
+    sudo: true                       # SCHED_FIFO needs root on Linux
+    contracts:                       # shared CI runners are noisy: smoke-test limits only
+      controller:
+        missed_deadlines: 20             # out of ~2000 cycles
+        max_response: 20ms
+      logger:
+        max_response: 100ms

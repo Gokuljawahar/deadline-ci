@@ -1,4 +1,15 @@
+# build outputs
+build/
+.deadline-ci/build/
+*.o
 jitter-qnx
 jitter-linux
-*.o
-build/
+
+# per-run results (baselines *.baseline.json ARE committed)
+*.results.json
+deadline-report.md
+
+# python
+.venv/
+__pycache__/
+*.egg-info/
