@@ -1,0 +1,61 @@
+# Reusable GitHub Action: run deadline-ci timing contracts on a QNX 8.0 target.
+#
+#   - uses: Gokuljawahar/deadline-ci@main
+#     with:
+#       config: deadline.yaml
+#
+# Needs a self-hosted runner with QNX SDP 8.0 installed and a QNX target reachable over SSH
+# (QEMU via mkqnximage or a board). The QNX license never leaves that machine.
+name: deadline-ci
+description: Unit tests for time. Timing contracts for QNX 8.0 real-time code, with kernel-trace root cause.
+author: Gokul Jawahar
+branding:
+  icon: clock
+  color: red
+
+inputs:
+  config:
+    description: Path to the timing contracts file
+    default: deadline.yaml
+  target:
+    description: Target from the config (qnx, or local for a Linux smoke test)
+    default: qnx
+  host:
+    description: Override the target SSH host, e.g. root@169.254.33.17
+    default: ""
+  qnx-sdp:
+    description: QNX SDP 8.0 install directory on the runner (default ~/qnx800)
+    default: ""
+  report:
+    description: Where to write the markdown report
+    default: deadline-report.md
+  args:
+    description: Extra arguments for `deadline-ci run` (e.g. --trace)
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install deadline-ci
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/deadline-ci-venv"
+        "$RUNNER_TEMP/deadline-ci-venv/bin/pip" install -q -e "$GITHUB_ACTION_PATH"
+
+    - name: Run timing contracts
+      shell: bash
+      env:
+        DL_CONFIG: ${{ inputs.config }}
+        DL_TARGET: ${{ inputs.target }}
+        DL_HOST: ${{ inputs.host }}
+        DL_SDP: ${{ inputs.qnx-sdp }}
+        DL_REPORT: ${{ inputs.report }}
+        DL_ARGS: ${{ inputs.args }}
+      run: |
+        if [ "$DL_TARGET" != "local" ]; then
+          source "${DL_SDP:-$HOME/qnx800}/qnxsdp-env.sh" >/dev/null
+        fi
+        args=(run -c "$DL_CONFIG" -t "$DL_TARGET" --report "$DL_REPORT")
+        if [ -n "$DL_HOST" ]; then args+=(--host "$DL_HOST"); fi
+        # shellcheck disable=SC2086
+        "$RUNNER_TEMP/deadline-ci-venv/bin/deadline-ci" "${args[@]}" $DL_ARGS

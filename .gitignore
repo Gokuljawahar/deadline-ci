@@ -16,3 +16,7 @@ sample-trace.txt
 .venv/
 __pycache__/
 *.egg-info/
+
+# codelab outputs
+docs/codelab/steal
+steal-trace.txt

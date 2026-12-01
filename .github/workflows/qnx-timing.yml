@@ -23,21 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install deadline-ci
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install -q -e .
-
       - name: QNX target reachable
         run: ssh -o BatchMode=yes -o ConnectTimeout=5 "${QNX_TARGET_HOST:-root@169.254.33.17}" uname -a
 
-      - name: Timing contracts on QNX 8.0
-        run: |
-          source "${QNX_SDP:-$HOME/qnx800}/qnxsdp-env.sh"
-          .venv/bin/deadline-ci run \
-            -c examples/brake-controller/deadline.yaml -t qnx \
-            --host "${QNX_TARGET_HOST:-root@169.254.33.17}" \
-            --report deadline-report.md
+      - name: Timing contracts on QNX 8.0 (with kernel-trace root cause on failure)
+        uses: ./            # this repo's action.yml; other repos use Gokuljawahar/deadline-ci@main
+        with:
+          config: examples/brake-controller/deadline.yaml
+          report: deadline-report.md
 
       - name: Upload results
         if: always()
@@ -45,7 +38,9 @@ jobs:
         with:
           name: deadline-ci-results
           path: |
+            examples/brake-controller/.deadline-ci/*.json
             .deadline-ci/*.json
+            .deadline-ci/*.svg
             deadline-report.md
           if-no-files-found: ignore
 

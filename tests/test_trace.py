@@ -117,5 +117,34 @@ class TraceTests(unittest.TestCase):
         self.assertTrue(d["notes"])
 
 
+class TimelineTests(unittest.TestCase):
+    def test_timeline_ascii_and_svg(self):
+        from deadline_ci.visual import ascii_timeline, svg_timeline
+        text, rel = build_trace()
+        (d,) = analyze(parse(text), run_json(rel))
+        tl = d["examples"][0]["timeline"]
+        self.assertEqual(tl["period_ns"], 5_000_000)
+        art = ascii_timeline(tl, "controller")
+        self.assertIn("L logger (brake-controller)", art)
+        self.assertIn("░", art)                       # ready-but-not-running is visible
+        svg = svg_timeline(tl, "controller")
+        self.assertTrue(svg.startswith("<svg") and svg.rstrip().endswith("</svg>"))
+        self.assertIn("deadline +5.00 ms", svg)
+
+
+class InitTests(unittest.TestCase):
+    def test_init_writes_loadable_config(self):
+        import os, tempfile, contextlib, io
+        from deadline_ci import cli, config
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "deadline.yaml")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = cli.main(["init", "--program", "motor", "--source", "m.c", "--task", "loop:2ms", "-o", out])
+        self.assertEqual(rc, 0)
+        cfg = config.load(out, "qnx")
+        self.assertIn(("loop", "max_response", 1_800_000), [(r.task, r.key, r.limit) for r in cfg.rules])
+        self.assertEqual(cfg.trace_mode, "on-failure")
+
+
 if __name__ == "__main__":
     unittest.main()

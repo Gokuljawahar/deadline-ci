@@ -110,6 +110,20 @@ class _Timeline:
                 self.times[e.cpu].append(e.t)
                 self.who[e.cpu].append((e.pid, e.tid))
 
+    def segments(self, cpu: int, a: int, b: int) -> list:
+        """[(start, end, (pid, tid))] of who ran on `cpu`, clipped to [a, b)."""
+        times, who = self.times.get(cpu, []), self.who.get(cpu, [])
+        out = []
+        if not times or b <= a:
+            return out
+        i = max(bisect.bisect_right(times, a) - 1, 0)
+        while i < len(times) and times[i] < b:
+            s, e = max(times[i], a), min(times[i + 1] if i + 1 < len(times) else b, b)
+            if e > s:
+                out.append((s, e, who[i]))
+            i += 1
+        return out
+
     def overlap(self, cpu: int, a: int, b: int) -> dict:
         """Cycles each thread spent RUNNING on `cpu` within [a, b)."""
         out = Counter()
@@ -222,7 +236,26 @@ def analyze(trace: Trace, run: dict, max_examples: int = 3) -> list:
             for who, cyc in culprit_cycles.most_common(8)
         ]
         examples.sort(key=lambda x: -x[0])
-        for stolen, r, parts, release in examples[:max_examples]:
+        for n_ex, (stolen, r, parts, release) in enumerate(examples[:max_examples]):
+            tl = None
+            if n_ex == 0:  # the worst miss gets a full timeline for the report / SVG
+                period_c = trace.cycles(task["period_ns"])
+                lo = release - 0.15 * period_c
+                hi = max(r["done_cc"], release + period_c) + 0.15 * period_c
+                rel = lambda c: round(trace.ns(c - release))
+                cpu_segs = []
+                for a, b, who in timeline.segments(cpu, int(lo), int(hi)):
+                    kind = "self" if who == key else ("idle" if label(*who) == "idle" else "other")
+                    cpu_segs.append([rel(a), rel(b), task["name"] if who == key else label(*who), kind])
+                tl = {
+                    "cpu": cpu,
+                    "window_ns": [rel(lo), rel(hi)],
+                    "period_ns": task["period_ns"],
+                    "response_ns": r["response_ns"],
+                    "lateness_ns": r["lateness_ns"],
+                    "cpu_segments": cpu_segs,
+                    "state_segments": [[rel(a), rel(b), st] for a, b, st in _state_segments(evs, int(lo), int(hi))],
+                }
             diag["examples"].append({
                 "cycle": r["cycle"],
                 "at_s": round(trace.ns(release - trace.start) / 1e9, 4),
@@ -231,6 +264,7 @@ def analyze(trace: Trace, run: dict, max_examples: int = 3) -> list:
                 "skipped": r.get("skipped", 0),
                 "preempted_by": [{"label": label(*who), "ns": round(trace.ns(c))}
                                  for (_, who), c in parts.most_common(3)],
+                **({"timeline": tl} if tl else {}),
             })
         diagnoses.append(diag)
     return diagnoses

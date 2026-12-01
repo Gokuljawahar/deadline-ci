@@ -43,6 +43,16 @@ def _emit(cfg, outcome, args) -> int:
     return 0 if outcome.passed else 1
 
 
+def _write_timelines(cfg, results: dict, out_dir: Path) -> None:
+    from .visual import svg_timeline
+    for d in results.get("diagnosis") or []:
+        tl = next((e["timeline"] for e in d.get("examples", []) if e.get("timeline")), None)
+        if tl:
+            path = out_dir / f"{cfg.program}.{cfg.target_name}.{d['task']}.timeline.svg"
+            path.write_text(svg_timeline(tl, d["task"], f"Who stole the deadline? — {cfg.program} / {d['task']}"))
+            log(f"timeline of the worst miss written to {path}")
+
+
 def _guess_seconds(run_args: list) -> int:
     """Trace long enough to cover the program: its --duration-s plus a margin."""
     for i, a in enumerate(run_args):
@@ -105,6 +115,7 @@ def cmd_run(args) -> int:
             log(f"trace diagnosis skipped: {e}")
             results["diagnosis_note"] = f"trace capture failed: {e}"
         out.write_text(json.dumps(results, indent=2))
+        _write_timelines(cfg, results, out.parent)
         outcome = evaluate(cfg, results, baseline)
 
     rc = _emit(cfg, outcome, args)
@@ -134,6 +145,88 @@ def cmd_baseline(args) -> int:
     cfg.baseline.parent.mkdir(parents=True, exist_ok=True)
     cfg.baseline.write_text(json.dumps({k: v for k, v in results.items() if k != "raw"}, indent=2))
     log(f"baseline written to {cfg.baseline}")
+    return 0
+
+
+INIT_TEMPLATE = """# deadline-ci timing contracts — https://github.com/Gokuljawahar/deadline-ci
+program: {program}
+
+build:
+  sources: [{sources}]
+  includes: [.]
+  output: {program}
+
+run:
+  args: [--duration-s, "10"]     # your program must run for a fixed time, then print its report
+  repeat: 3
+
+noise_probe:
+  args: [--period-us, "{probe_us}", --loops, "1000"]
+
+contracts:
+{contracts}
+diagnose:
+  trace: on-failure              # on QNX: kernel-trace root cause of missed deadlines
+
+regression:
+  baseline: .deadline-ci/{program}.{{target}}.baseline.json
+  tolerance: 25%
+
+targets:
+  qnx:
+    host: {host}
+    arch: {arch}
+    remote_dir: /tmp/deadline-ci
+  local:
+    sudo: true
+"""
+
+INIT_SNIPPET = """
+Next: instrument each periodic loop (C/C++, QNX or Linux):
+
+    #include "deadline.h"            /* include first; deadline-ci adds its include/ dir */
+
+    static dl_task {var};
+    dl_task_init(&{var}, "{task}", {period_c}, 1 << 16);   /* at startup */
+
+    /* inside the task's own thread: */
+    dl_task_priority(&{var}, 50);     /* SCHED_FIFO + thread name for traces */
+    dl_start(&{var});
+    while (!stop && !dl_full(&{var})) {{
+        dl_wait_next(&{var});         /* sleep until the next release */
+        do_work();
+        dl_mark_done(&{var});         /* records lateness, response time, misses */
+    }}
+
+    /* when the run ends (e.g. after --duration-s): */
+    dl_report_json(stdout, tasks, ntasks, "{program}");
+
+Then: deadline-ci run --update-baseline      # record a known-good baseline
+      deadline-ci run                        # check every change against it
+"""
+
+
+def cmd_init(args) -> int:
+    from .units import parse_duration
+    out = Path(args.output)
+    if out.exists() and not args.force:
+        raise RunError(f"{out} already exists (use --force to overwrite)")
+    tasks = args.task or ["control:10ms"]
+    blocks, periods = [], []
+    for spec in tasks:
+        name, _, period = spec.partition(":")
+        p_ns = parse_duration(period or "10ms")
+        periods.append(p_ns)
+        budget_us = int(p_ns * 0.9 / 1000)
+        blocks.append(f"  {name}:\n    missed_deadlines: 0\n    max_response: {budget_us}us        # 90% of the {period or '10ms'} period\n")
+    sources = ", ".join(args.source or ["main.c"])
+    out.write_text(INIT_TEMPLATE.format(
+        program=args.program, sources=sources, contracts="".join(blocks),
+        probe_us=min(periods) // 1000, host=args.host, arch=args.arch))
+    first = tasks[0].partition(":")[0]
+    print(f"created {out}")
+    print(INIT_SNIPPET.format(var=f"t_{first}".replace("-", "_"), task=first,
+                              period_c=f"{periods[0] // 1000} * DL_US", program=args.program))
     return 0
 
 
@@ -170,6 +263,16 @@ def main(argv=None) -> int:
     common(b)
     b.add_argument("results")
     b.set_defaults(func=cmd_baseline)
+
+    i = sub.add_parser("init", help="create a starter deadline.yaml and show how to instrument a loop")
+    i.add_argument("--program", default=Path.cwd().name.replace(" ", "-") or "app")
+    i.add_argument("--source", action="append", help="C/C++ source file (repeatable)")
+    i.add_argument("--task", action="append", help="NAME:PERIOD, e.g. control:5ms (repeatable)")
+    i.add_argument("--host", default="root@169.254.33.17")
+    i.add_argument("--arch", default="x86_64", choices=["x86_64", "aarch64le"])
+    i.add_argument("-o", "--output", default="deadline.yaml")
+    i.add_argument("--force", action="store_true")
+    i.set_defaults(func=cmd_init)
 
     args = ap.parse_args(argv)
     try:

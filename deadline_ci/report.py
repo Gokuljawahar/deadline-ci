@@ -4,6 +4,7 @@ from __future__ import annotations
 from .check import Outcome
 from .config import Config
 from .units import fmt_ns
+from .visual import ascii_timeline
 
 
 def _status(i) -> str:
@@ -84,6 +85,10 @@ def _diagnosis_md(r: dict) -> list:
             who = ", ".join(f"`{p['label']}` {fmt_ns(p['ns'])}" for p in e["preempted_by"]) or "nobody (see breakdown)"
             lines.append(f"- Job #{e['cycle']} at {e['at_s']:.3f} s into the trace: woke {fmt_ns(e['lateness_ns'])} late, "
                          f"finished {fmt_ns(e['response_ns'])} after its release — preempted by {who}.")
+        tl = next((e["timeline"] for e in d.get("examples", []) if e.get("timeline")), None)
+        if tl:
+            lines += ["", f"Worst miss, as the kernel saw it (CPU {tl['cpu']}):", "", "```",
+                      ascii_timeline(tl, d["task"]), "```"]
         for note in d.get("notes", []):
             lines.append(f"- _{note}_")
     return lines
@@ -105,6 +110,11 @@ def text(cfg: Config, out: Outcome) -> str:
         for c in d.get("culprits", [])[:5]:
             prio = f"prio {c['priority']}" if c.get("priority") is not None else "prio ?"
             rows.append(f"    {fmt_ns(c['ns']):>10}  {c['label']}  ({prio}, in {c['misses']}/{n} misses)")
+        tl = next((e["timeline"] for e in d.get("examples", []) if e.get("timeline")), None)
+        if tl:
+            rows.append("")
+            rows += ["    " + l for l in ascii_timeline(tl, d["task"]).splitlines()]
+            rows.append("")
         for note in d.get("notes", []):
             rows.append(f"    note: {note}")
     if r.get("diagnosis_note"):

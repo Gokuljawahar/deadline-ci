@@ -80,7 +80,35 @@ who stole the deadline? controller (CPU 0), N misses analysed from the kernel tr
 ```
 <sub>Output format. The analysis is unit-tested on the exact `traceprinter` format of QNX SDP 8.0.</sub>
 
+For the worst miss, it draws a **timeline** of CPU ownership against the task's own state, with release, deadline and completion marked. The timeline is plain text in the terminal and PR comment, and an SVG file in the CI artifacts:
+
+```
+CPU 0      LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLCCCCCCC.....
+controller      ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░█▓█████
+                |                                !                   ^
+           | release   ! deadline (+5.00 ms)   ^ done (+8.00 ms)
+```
+<sub>Rendered from the unit-test trace. Real runs produce the same layout.</sub>
+
 It also breaks down where each late job's time went (ready, running, or blocked in `REPLY`/`MUTEX`/…), which separates "something preempted me" from "I was waiting on a server or a lock". Set `diagnose: {trace: on-failure | always | never}` in `deadline.yaml`, or pass `--trace` / `--no-trace`. You need the instrumented kernel (`procnto-*-instr`), which `mkqnximage` QEMU images already run.
+
+## Add it to your project in 5 minutes
+
+```bash
+pip install -e path/to/deadline-ci          # or: pip install git+https://github.com/Gokuljawahar/deadline-ci
+deadline-ci init --program motor-ctl --source motor.c --task speed-loop:2ms --task telemetry:100ms
+```
+`init` writes a starter `deadline.yaml` (missed deadlines = 0, response under 90% of each period) and prints the five lines to add around each loop. In GitHub Actions, on a self-hosted runner with QNX SDP 8.0:
+
+```yaml
+- uses: Gokuljawahar/deadline-ci@main
+  with:
+    config: deadline.yaml
+```
+
+## Learn the technique: codelab
+
+**[Who stole my deadline? Finding real-time bugs with QNX 8.0 kernel tracing](docs/codelab/README.md)**: a 30-minute, hands-on tutorial. You record a `tracelogger` trace, read the `THREADY`/`THRUNNING` events yourself, find the thread that stole the CPU, and prove the fix. No deadline-ci needed.
 
 ## Timing contracts
 
@@ -148,6 +176,8 @@ probe/rtprobe.c                 environment noise probe
 examples/brake-controller/      demo ECU: controller + logger + sensor server, contracts, regression patch
 deadline_ci/                    the CLI: config, runner, checker, reports, trace.py (kernel-trace root cause)
 .github/workflows/              ci.yml (hosted Linux) · qnx-timing.yml (self-hosted QNX)
+action.yml                      reusable GitHub Action (uses: Gokuljawahar/deadline-ci@main)
+docs/codelab/                   tutorial: QNX kernel tracing by hand (steal.c, ready_gaps.py)
 scripts/qnx-net.sh              host networking for a mkqnximage QEMU VM
 experiments/jitter.c            the first measurement that started the project
 tests/                          unit tests: checker + trace analysis (QNX traceprinter format)
