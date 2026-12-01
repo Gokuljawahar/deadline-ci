@@ -1,0 +1,4 @@
+jitter-qnx
+jitter-linux
+*.o
+build/
