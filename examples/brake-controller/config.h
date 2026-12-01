@@ -14,8 +14,9 @@
 #define CONTROLLER_PERIOD_US  5000
 #define CONTROL_WORK_US       600    /* simulated control-law computation per cycle */
 
-/* Diagnostics logger: best effort, flushes a big batch every 50 ms. */
-#define LOGGER_PRIORITY       10
+/* Diagnostics logger: flushes a big batch every 50 ms.
+ * Raised priority so diagnostics never lag behind during incidents. */
+#define LOGGER_PRIORITY       60
 #define LOGGER_PERIOD_US      50000
 #define LOGGER_BURST_US       8000   /* CPU time spent formatting/flushing logs */
 
