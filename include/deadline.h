@@ -23,6 +23,10 @@
  *   missed    = completions after the deadline (response > period), plus releases that
  *               never ran because the task woke more than a whole period late
  *
+ * On QNX each missed deadline is also stamped with ClockCycles() — the timebase of the
+ * kernel trace — so `deadline-ci` can replay a tracelogger capture and report which
+ * thread actually held the CPU while the task was ready ("who stole the deadline?").
+ *
  * The JSON written by dl_report_json() is what `deadline-ci check` compares against
  * the timing contracts in deadline.yaml.
  */
@@ -42,9 +46,12 @@
 #include <string.h>
 #include <sys/utsname.h>
 #include <time.h>
+#include <unistd.h>
 
 #ifdef __QNX__
-#include <sys/neutrino.h> /* ClockPeriod(), ThreadCtl() */
+#include <sys/neutrino.h> /* ClockPeriod(), ThreadCtl(), ClockCycles() */
+#elif defined(__linux__)
+#include <sys/syscall.h>
 #endif
 
 #define DL_US 1000L
@@ -52,6 +59,19 @@
 #define DL_S 1000000000L
 
 #define DL_HIST_BUCKETS 16 /* power-of-two microsecond buckets: <1us, <2us, ... */
+#define DL_MAX_MISS_RECORDS 256 /* per task: kept for trace-based root-cause analysis */
+#define DL_MAX_THREADS 32
+
+/* One missed deadline, timestamped in CPU cycles (ClockCycles() on QNX — the same clock
+ * the QNX kernel trace uses), so deadline-ci can look up what the kernel was doing. */
+typedef struct {
+    long cycle;            /* index of the job in this task */
+    uint64_t wake_cc;      /* when the task actually woke up */
+    uint64_t done_cc;      /* when it called dl_mark_done() */
+    long lateness_ns;      /* wake - scheduled release (so release = wake - lateness) */
+    long response_ns;      /* done - release (as judged, after skipping lost releases) */
+    long skipped;          /* releases lost before this job */
+} dl_miss;
 
 typedef struct {
     const char *name;
@@ -65,6 +85,11 @@ typedef struct {
     long missed;           /* completions after release + period */
     long skipped;          /* releases skipped because we were > 1 period late */
     long cur_lateness;
+    long cur_skipped;
+    uint64_t cur_wake_cc;
+    long pid, tid;         /* set by dl_task_priority() from the task's own thread */
+    dl_miss miss_rec[DL_MAX_MISS_RECORDS];
+    long nmiss_rec;
 } dl_task;
 
 typedef struct {
@@ -87,6 +112,25 @@ static inline struct timespec dl_now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t;
+}
+
+/* CPU cycle counter. On QNX this is ClockCycles(), the timebase of kernel trace events. */
+static inline uint64_t dl_cycles(void) {
+#ifdef __QNX__
+    return ClockCycles();
+#else
+    return 0;
+#endif
+}
+
+static inline long dl_tid(void) {
+#if defined(__QNX__)
+    return (long)pthread_self(); /* on QNX a pthread_t is the kernel thread id */
+#elif defined(__linux__)
+    return (long)syscall(SYS_gettid);
+#else
+    return 0;
+#endif
 }
 
 /* Busy-spin for ns nanoseconds of wall time (simulated computation). */
@@ -144,6 +188,27 @@ static inline int dl_set_tick_ns(long ns) {
 #endif
 }
 
+/* ---------- thread names ---------- */
+
+/* Names show up in QNX traces/pidin and let deadline-ci say "logger" instead of "tid 3".
+ * The registry is per translation unit: include deadline.h from one .c file per program. */
+static struct { long tid; char name[32]; } dl_threads[DL_MAX_THREADS];
+static int dl_nthreads;
+static pthread_mutex_t dl_threads_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static inline void dl_name_thread(const char *name) {
+#if defined(__QNX__) || defined(__linux__)
+    pthread_setname_np(pthread_self(), name);
+#endif
+    pthread_mutex_lock(&dl_threads_lock);
+    if (dl_nthreads < DL_MAX_THREADS) {
+        dl_threads[dl_nthreads].tid = dl_tid();
+        snprintf(dl_threads[dl_nthreads].name, sizeof dl_threads[0].name, "%s", name);
+        dl_nthreads++;
+    }
+    pthread_mutex_unlock(&dl_threads_lock);
+}
+
 /* ---------- task API ---------- */
 
 static inline int dl_task_init(dl_task *t, const char *name, long period_ns, long max_samples) {
@@ -166,6 +231,9 @@ static inline void dl_task_free(dl_task *t) {
 static inline void dl_task_priority(dl_task *t, int prio) {
     t->priority = prio;
     t->priority_applied = (dl_set_priority(prio) == 0);
+    t->pid = (long)getpid();
+    t->tid = dl_tid();
+    dl_name_thread(t->name);
 }
 
 /* First release is one period from now. */
@@ -177,12 +245,15 @@ static inline void dl_start(dl_task *t) {
 static inline long dl_wait_next(dl_task *t) {
     dl_ts_add(&t->release, t->period_ns);
     clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t->release, NULL);
+    t->cur_wake_cc = dl_cycles();
     long late = dl_ts_diff(dl_now(), t->release);
     t->cur_lateness = late; /* record the true lateness of this release */
+    t->cur_skipped = 0;
     /* If we woke more than a whole period late, the releases in between never ran:
      * count each one as a missed deadline and continue from the most recent release. */
     while (late > t->period_ns) {
         t->skipped++;
+        t->cur_skipped++;
         dl_ts_add(&t->release, t->period_ns);
         late -= t->period_ns;
     }
@@ -194,6 +265,15 @@ static inline int dl_mark_done(dl_task *t) {
     long resp = dl_ts_diff(dl_now(), t->release);
     int miss = resp > t->period_ns;
     if (miss) t->missed++;
+    if ((miss || t->cur_skipped) && t->nmiss_rec < DL_MAX_MISS_RECORDS) {
+        dl_miss *m = &t->miss_rec[t->nmiss_rec++];
+        m->cycle = t->n;
+        m->wake_cc = t->cur_wake_cc;
+        m->done_cc = dl_cycles();
+        m->lateness_ns = t->cur_lateness;
+        m->response_ns = resp;
+        m->skipped = t->cur_skipped;
+    }
     if (t->n < t->cap) {
         t->lateness[t->n] = t->cur_lateness;
         t->response[t->n] = resp;
@@ -258,22 +338,34 @@ static inline void dl_report_json(FILE *f, dl_task *tasks, int ntasks, const cha
     struct utsname u;
     memset(&u, 0, sizeof u);
     uname(&u);
-    fprintf(f, "{\n  \"schema\": \"deadline-ci/1\",\n  \"program\": \"%s\",\n", program);
+    fprintf(f, "{\n  \"schema\": \"deadline-ci/1\",\n  \"program\": \"%s\",\n  \"pid\": %ld,\n",
+            program, (long)getpid());
     fprintf(f, "  \"platform\": {\"os\": \"%s\", \"release\": \"%s\", \"machine\": \"%s\", "
                "\"tick_ns\": %ld},\n",
             u.sysname, u.release, u.machine, dl_tick_ns());
-    fprintf(f, "  \"tasks\": [\n");
+    fprintf(f, "  \"threads\": [");
+    for (int i = 0; i < dl_nthreads; i++)
+        fprintf(f, "%s{\"tid\": %ld, \"name\": \"%s\"}", i ? ", " : "", dl_threads[i].tid, dl_threads[i].name);
+    fprintf(f, "],\n  \"tasks\": [\n");
     for (int i = 0; i < ntasks; i++) {
         dl_task *t = &tasks[i];
-        fprintf(f, "    {\"name\": \"%s\", \"period_ns\": %ld, \"priority\": %d, "
-                   "\"priority_applied\": %s, \"samples\": %ld, \"missed_deadlines\": %ld, "
-                   "\"skipped_releases\": %ld,\n     ",
-                t->name, t->period_ns, t->priority, t->priority_applied ? "true" : "false",
+        fprintf(f, "    {\"name\": \"%s\", \"pid\": %ld, \"tid\": %ld, \"period_ns\": %ld, "
+                   "\"priority\": %d, \"priority_applied\": %s, \"samples\": %ld, "
+                   "\"missed_deadlines\": %ld, \"skipped_releases\": %ld,\n     ",
+                t->name, t->pid, t->tid, t->period_ns, t->priority, t->priority_applied ? "true" : "false",
                 t->n, t->missed + t->skipped, t->skipped);
         dl_json_stats(f, "lateness_ns", dl_compute(t->lateness, t->n));
         fprintf(f, ",\n     ");
         dl_json_stats(f, "response_ns", dl_compute(t->response, t->n));
-        fprintf(f, "}%s\n", i + 1 < ntasks ? "," : "");
+        fprintf(f, ",\n     \"miss_records\": [");
+        for (long k = 0; k < t->nmiss_rec; k++) {
+            dl_miss *m = &t->miss_rec[k];
+            fprintf(f, "%s{\"cycle\": %ld, \"wake_cc\": %llu, \"done_cc\": %llu, \"lateness_ns\": %ld, "
+                       "\"response_ns\": %ld, \"skipped\": %ld}",
+                    k ? ", " : "", m->cycle, (unsigned long long)m->wake_cc, (unsigned long long)m->done_cc,
+                    m->lateness_ns, m->response_ns, m->skipped);
+        }
+        fprintf(f, "]}%s\n", i + 1 < ntasks ? "," : "");
     }
     fprintf(f, "  ]\n}\n");
 }

@@ -86,6 +86,15 @@ def _hints(cfg: Config, results: dict, items: list) -> list:
     tasks = results["tasks"]
     noise = results.get("noise") or {}
 
+    for d in results.get("diagnosis") or []:
+        if d.get("culprits"):
+            c = d["culprits"][0]
+            prio = f" (priority {c['priority']})" if c.get("priority") is not None else ""
+            hints.append(
+                f"Kernel trace evidence: while `{d['task']}` was ready to run, `{c['label']}`{prio} held "
+                f"CPU {d.get('cpu', '?')} for {fmt_ns(c['ns'])} in total, in {c['misses']} of "
+                f"{d['misses_analyzed']} analysed missed deadlines.")
+
     for name, t in tasks.items():
         if not t.get("priority_applied", True):
             hints.append(f"Real-time priority for `{name}` was not applied — run the test as root, "

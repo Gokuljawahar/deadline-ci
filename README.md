@@ -1,6 +1,6 @@
 # deadline-ci
 
-**Unit tests for time.** Write timing contracts next to your real-time code. On every pull request, deadline-ci builds it for **QNX 8.0**, runs it on a QNX target, measures real deadlines and jitter, and **fails the build when timing regresses**.
+**Unit tests for time.** Write timing contracts next to your real-time code. On every pull request, deadline-ci builds it for **QNX 8.0**, runs it on a QNX target, measures real deadlines and jitter, and **fails the build when timing regresses**. When a deadline is missed, it replays a **QNX kernel trace** and tells you **who stole it**.
 
 > QNX Global Hackathon 2026 · Developer Tooling & Host Tools
 
@@ -34,8 +34,12 @@ deadline-ci moves that check to the pull request.
                                       missed deadlines per task)
                  ◄────── JSON ─────┘
    check contracts (worst run) + regressions vs baseline (median run, noise-aware)
+                 │
+                 ├─ any failure? ──► one more run under tracelogger (QNX kernel trace)
+                 │                   ► match each missed deadline (ClockCycles stamp) to the
+                 │                     trace: who RAN on its CPU while it was READY?
                  ▼
-   ✅/❌ exit code · markdown report · PR comment · hints
+   ✅/❌ exit code · markdown report · PR comment · "who stole the deadline?" · hints
 ```
 
 1. **Instrument** periodic tasks with the header-only [`include/deadline.h`](include/deadline.h): `dl_wait_next()` at the top of each cycle, `dl_mark_done()` at the end.
@@ -61,6 +65,22 @@ git apply examples/brake-controller/demo-regression.patch
 ```
 
 There's no QNX target in hosted CI, so you can try the pipeline on plain Linux with `-t local`. Linux has no real-time guarantees, so the local target uses loose smoke-test limits.
+
+## Who stole the deadline?
+
+Knowing that a deadline was missed is half the job. The other half is finding out *why*, and that usually means reproducing the problem, recording a kernel trace by hand, and scrolling through thousands of scheduler events. deadline-ci does that part automatically:
+
+1. On QNX, `deadline.h` stamps every missed deadline with `ClockCycles()`. That's the same clock the QNX kernel trace uses.
+2. When a check fails, deadline-ci runs the program once more under `tracelogger`, downloads the trace and decodes it with `traceprinter`.
+3. For each missed deadline, it replays the task's thread states from its scheduled release to its completion. Whenever the task was **READY** (it wanted the CPU but didn't have it), it records which thread was **RUNNING** on that CPU instead.
+
+```
+who stole the deadline? controller (CPU 0), N misses analysed from the kernel trace:
+     <time>  logger (brake-controller)  (prio 60, in N/N misses)
+```
+<sub>Output format. The analysis is unit-tested on the exact `traceprinter` format of QNX SDP 8.0.</sub>
+
+It also breaks down where each late job's time went (ready, running, or blocked in `REPLY`/`MUTEX`/…), which separates "something preempted me" from "I was waiting on a server or a lock". Set `diagnose: {trace: on-failure | always | never}` in `deadline.yaml`, or pass `--trace` / `--no-trace`. You need the instrumented kernel (`procnto-*-instr`), which `mkqnximage` QEMU images already run.
 
 ## Timing contracts
 
@@ -116,6 +136,9 @@ Our first measurements showed that QNX running in QEMU inherits every hiccup of 
 | **Clock tick** via `ClockPeriod()`, reported in every result and adjustable in `rtprobe --tick-us` | [`include/deadline.h`](include/deadline.h) `dl_tick_ns()`, `dl_set_tick_ns()` |
 | **CPU runmasks** via `ThreadCtl(_NTO_TCTL_RUNMASK)`, so tasks share a core like on a small ECU | `dl_pin_cpu()` in `deadline.h` |
 | `SCHED_FIFO` priorities and `clock_nanosleep(TIMER_ABSTIME)` periodic releases | `dl_set_priority()`, `dl_wait_next()` |
+| **Kernel tracing**: `tracelogger` on the target, `traceprinter` on the host, instrumented kernel `procnto-smp-instr` | `SshTarget.run_traced()` in `runner.py` |
+| **Trace analysis**: `THREADY`/`THRUNNING`/`THREPLY`… events per CPU, matched to `ClockCycles()` stamps of missed deadlines | [`deadline_ci/trace.py`](deadline_ci/trace.py), `dl_mark_done()` in `deadline.h` |
+| Thread names via `pthread_setname_np()`, so traces and reports say `logger` instead of `tid 3` | `dl_name_thread()` in `deadline.h` |
 
 ## Repository layout
 
@@ -123,11 +146,11 @@ Our first measurements showed that QNX running in QEMU inherits every hiccup of 
 include/deadline.h              header-only instrumentation (QNX + Linux)
 probe/rtprobe.c                 environment noise probe
 examples/brake-controller/      demo ECU: controller + logger + sensor server, contracts, regression patch
-deadline_ci/                    the CLI: config, runner, checker, reports
+deadline_ci/                    the CLI: config, runner, checker, reports, trace.py (kernel-trace root cause)
 .github/workflows/              ci.yml (hosted Linux) · qnx-timing.yml (self-hosted QNX)
 scripts/qnx-net.sh              host networking for a mkqnximage QEMU VM
 experiments/jitter.c            the first measurement that started the project
-tests/                          unit tests for the checker
+tests/                          unit tests: checker + trace analysis (QNX traceprinter format)
 ```
 
 ## Status and limitations

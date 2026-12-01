@@ -55,9 +55,38 @@ def markdown(cfg: Config, out: Outcome) -> str:
             f"{t.get('missed_deadlines')} | {fmt_ns(la['p50'])} / {fmt_ns(la['p99'])} / {fmt_ns(la['max'])} | "
             f"{fmt_ns(re_['p50'])} / {fmt_ns(re_['p99'])} / {fmt_ns(re_['max'])} |")
     lines += ["", "</details>"]
+    lines += _diagnosis_md(r)
     if out.hints:
         lines += ["", "### 💡 Hints"] + [f"- {h}" for h in out.hints]
     return "\n".join(lines) + "\n"
+
+
+def _diagnosis_md(r: dict) -> list:
+    diags = [d for d in (r.get("diagnosis") or []) if d.get("misses_analyzed") or d.get("notes")]
+    if not diags and not r.get("diagnosis_note"):
+        return []
+    lines = ["", "### 🔎 Who stole the deadline? — QNX kernel trace"]
+    if r.get("diagnosis_note"):
+        lines.append(f"_{r['diagnosis_note']}_")
+    for d in diags:
+        n = d.get("misses_analyzed", 0)
+        lines += ["", f"**`{d['task']}`** on CPU {d.get('cpu', '?')} — {n} missed deadline(s) analysed from the trace."]
+        if d.get("culprits"):
+            lines += ["", f"| Ran on `{d['task']}`'s CPU while it was ready | Priority | CPU time taken | In misses |",
+                      "|---|---|---|---|"]
+            for c in d["culprits"]:
+                prio = c["priority"] if c.get("priority") is not None else "–"
+                lines.append(f"| `{c['label']}` | {prio} | {fmt_ns(c['ns'])} | {c['misses']}/{n} |")
+        if d.get("breakdown_ns") and n:
+            parts = " · ".join(f"{k} {fmt_ns(v / n)}" for k, v in d["breakdown_ns"].items())
+            lines += ["", f"Average late job, from release to completion: {parts}"]
+        for e in d.get("examples", [])[:2]:
+            who = ", ".join(f"`{p['label']}` {fmt_ns(p['ns'])}" for p in e["preempted_by"]) or "nobody (see breakdown)"
+            lines.append(f"- Job #{e['cycle']} at {e['at_s']:.3f} s into the trace: woke {fmt_ns(e['lateness_ns'])} late, "
+                         f"finished {fmt_ns(e['response_ns'])} after its release — preempted by {who}.")
+        for note in d.get("notes", []):
+            lines.append(f"- _{note}_")
+    return lines
 
 
 def text(cfg: Config, out: Outcome) -> str:
@@ -70,6 +99,16 @@ def text(cfg: Config, out: Outcome) -> str:
         lim = (">= " if i.rule.kind == "min_samples" else "<= ") + i.fmt(i.rule.limit)
         extra = f" (baseline {i.fmt(i.baseline)}, threshold {i.fmt(i.threshold)})" if i.baseline is not None else ""
         rows.append(f"  {_status(i):14} {i.rule.task:>14} {i.rule.key:<18} {i.fmt(i.measured):>10}  limit {lim}{extra}")
+    for d in r.get("diagnosis") or []:
+        n = d.get("misses_analyzed", 0)
+        rows.append(f"  who stole the deadline? {d['task']} (CPU {d.get('cpu', '?')}), {n} misses analysed from the kernel trace:")
+        for c in d.get("culprits", [])[:5]:
+            prio = f"prio {c['priority']}" if c.get("priority") is not None else "prio ?"
+            rows.append(f"    {fmt_ns(c['ns']):>10}  {c['label']}  ({prio}, in {c['misses']}/{n} misses)")
+        for note in d.get("notes", []):
+            rows.append(f"    note: {note}")
+    if r.get("diagnosis_note"):
+        rows.append(f"  trace: {r['diagnosis_note']}")
     for h in out.hints:
         rows.append(f"  hint: {h.replace('`', '')}")
     rows.append("PASS" if out.passed else "FAIL")

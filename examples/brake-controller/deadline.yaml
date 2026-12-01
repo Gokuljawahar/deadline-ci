@@ -30,6 +30,9 @@ contracts:
     missed_deadlines: 0
     max_response: 40ms
 
+diagnose:                            # when a check fails on QNX, run once more under the kernel
+  trace: on-failure                  # tracer and report who held the CPU (on-failure|always|never)
+
 regression:
   baseline: .deadline-ci/brake-controller.{target}.baseline.json   # one per target
   tolerance: 25%                     # plus the measured noise spread of the environment

@@ -36,6 +36,7 @@ static __thread int t_coid = -1; /* one connection per client thread */
 static void *sensor_server(void *arg) {
     (void)arg;
     dl_pin_cpu(APP_CPU);
+    dl_name_thread("sensor-server");
     int32_t speed = 27000; /* ~97 km/h */
     for (;;) {
         sensor_req req;
@@ -115,6 +116,7 @@ static void *logger(void *arg) {
 
 int main(int argc, char **argv) {
     long duration_s = 10;
+    dl_name_thread("main");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--duration-s") && i + 1 < argc) duration_s = strtol(argv[++i], NULL, 10);
         else { fprintf(stderr, "usage: %s [--duration-s N]\n", argv[0]); return 2; }

@@ -70,6 +70,9 @@ class Target:
 
     def run(self, name: str, local_path: Path, args: list) -> dict: ...
 
+    def run_traced(self, name: str, local_path: Path, args: list, seconds: int, out_dir: Path):
+        raise RunError("kernel tracing is only available on QNX targets")
+
 
 class LocalTarget(Target):
     def run(self, name, local_path, args):
@@ -116,6 +119,33 @@ class SshTarget(Target):
         if p.returncode != 0:
             raise RunError(f"{name} exited with {p.returncode} on {self.host}")
         return _parse_json(p.stdout, name)
+
+
+    def run_traced(self, name, local_path, args, seconds, out_dir):
+        """Run once under the QNX kernel tracer (tracelogger); return (result JSON, trace text)."""
+        printer = shutil.which("traceprinter")
+        if not printer:
+            raise RunError("traceprinter not found on the host. Load the QNX SDP environment: "
+                           "source ~/qnx800/qnxsdp-env.sh")
+        kev = f"{self.rdir}/trace.kev"
+        app = " ".join(shlex.quote(c) for c in [f"{self.rdir}/{local_path.name}", *args])
+        script = (f"rm -f {kev}; tracelogger -s {int(seconds)} -f {kev} >/dev/null 2>&1 & "
+                  f"sleep 1; {app}; rc=$?; wait; exit $rc")
+        p = _sh(["ssh", *SSH_OPTS, self.host, script], timeout=seconds + 120)
+        if p.returncode != 0:
+            raise RunError(f"traced run of {name} failed (exit {p.returncode}). Is the target running the "
+                           f"instrumented kernel (procnto-*-instr) and is tracelogger available?\n{p.stderr}")
+        result = _parse_json(p.stdout, name)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        local_kev = out_dir / "trace.kev"
+        q = _sh(["scp", "-q", *SSH_OPTS, f"{self.host}:{kev}", str(local_kev)])
+        if q.returncode != 0:
+            raise RunError(f"could not download the trace:\n{q.stderr}")
+        t = _sh([printer, "-f", str(local_kev)], timeout=300)
+        if t.returncode != 0:
+            raise RunError(f"traceprinter failed:\n{t.stderr}")
+        (out_dir / "trace.txt").write_text(t.stdout)
+        return result, t.stdout
 
 
 def make_target(cfg: Config) -> Target:

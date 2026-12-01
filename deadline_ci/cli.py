@@ -13,6 +13,7 @@ from . import __version__, config, report
 from .check import evaluate
 from .results import aggregate
 from .runner import RunError, build, log, make_target
+from . import trace as kernel_trace
 
 
 def _git_sha() -> str | None:
@@ -40,6 +41,17 @@ def _emit(cfg, outcome, args) -> int:
         with open(summary, "a") as f:
             f.write(md)
     return 0 if outcome.passed else 1
+
+
+def _guess_seconds(run_args: list) -> int:
+    """Trace long enough to cover the program: its --duration-s plus a margin."""
+    for i, a in enumerate(run_args):
+        if a in ("--duration-s", "--duration") and i + 1 < len(run_args):
+            try:
+                return int(float(run_args[i + 1])) + 3
+            except ValueError:
+                pass
+    return 15
 
 
 def cmd_run(args) -> int:
@@ -78,6 +90,23 @@ def cmd_run(args) -> int:
 
     baseline = None if args.update_baseline else (_load_json(cfg.baseline) if cfg.baseline else None)
     outcome = evaluate(cfg, results, baseline)
+
+    mode = "always" if args.trace else ("never" if args.no_trace else cfg.trace_mode)
+    want_trace = cfg.target_name != "local" and (mode == "always" or (mode == "on-failure" and not outcome.passed))
+    if want_trace:
+        secs = cfg.trace_seconds or _guess_seconds(cfg.run_args)
+        log(f"capturing a QNX kernel trace of one more run ({secs} s) to find who stole the deadlines…")
+        try:
+            run, text = tgt.run_traced(cfg.output, bins["app"], cfg.run_args, secs, out.parent / "trace")
+            results["diagnosis"] = kernel_trace.analyze(kernel_trace.parse(text), run)
+            if not any(d.get("misses_analyzed") for d in results["diagnosis"]):
+                results["diagnosis_note"] = "the traced run recorded no missed deadlines to analyse"
+        except RunError as e:
+            log(f"trace diagnosis skipped: {e}")
+            results["diagnosis_note"] = f"trace capture failed: {e}"
+        out.write_text(json.dumps(results, indent=2))
+        outcome = evaluate(cfg, results, baseline)
+
     rc = _emit(cfg, outcome, args)
 
     if args.update_baseline and cfg.baseline:
@@ -127,6 +156,8 @@ def main(argv=None) -> int:
     r.add_argument("--build-only", action="store_true")
     r.add_argument("--no-probe", action="store_true", help="skip the environment noise probe")
     r.add_argument("--update-baseline", action="store_true", help="save these results as the new baseline")
+    r.add_argument("--trace", action="store_true", help="always capture a QNX kernel trace and diagnose misses")
+    r.add_argument("--no-trace", action="store_true", help="never capture a kernel trace")
     r.set_defaults(func=cmd_run)
 
     c = sub.add_parser("check", help="check an existing results file")

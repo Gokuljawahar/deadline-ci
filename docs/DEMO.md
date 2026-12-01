@@ -8,7 +8,7 @@
 
 **1:10 – The innocent pull request (20 s).** Run `git apply examples/brake-controller/demo-regression.patch`: "raise logger priority so diagnostics never lag." It compiles, and any functional test still passes.
 
-**1:30 – Caught (40 s).** The PR check turns ❌. Show the sticky PR comment: dozens of missed deadlines, p99 lateness at roughly 8 ms against a 2 ms limit, and the hint that names the cause: *logger at priority 60 ≥ controller's 50*.
+**1:30 – Caught, and explained (40 s).** The PR check turns ❌: 207 missed deadlines, and p99 lateness of 8.86 ms against a 3 ms limit. Then show the **"Who stole the deadline?"** section: deadline-ci re-ran the program under the QNX kernel tracer and shows *logger (priority 60) held CPU 0 for X ms while the controller was ready, in every missed deadline*. That's evidence from the kernel, not a guess.
 
 **2:10 – Why it's trustworthy (30 s).** Explain noise handling: the probe measures the environment first, judgement uses the worst of N runs, and regressions compare medians with a noise-aware threshold. Show the experiment: host load pushed QEMU worst-case to 5.3 ms, while load *inside* QNX at lower priority left the controller's timing within an 80 µs spread.
 

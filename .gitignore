@@ -8,6 +8,9 @@ jitter-linux
 # per-run results (baselines *.baseline.json ARE committed)
 *.results.json
 deadline-report.md
+.deadline-ci/trace/
+*.kev
+sample-trace.txt
 
 # python
 .venv/

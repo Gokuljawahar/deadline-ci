@@ -55,6 +55,8 @@ class Config:
     tolerance: float
     target_name: str
     target: dict = field(default_factory=dict)
+    trace_mode: str = "on-failure"   # on-failure | always | never
+    trace_seconds: int | None = None
 
     @property
     def base_dir(self) -> Path:
@@ -80,6 +82,7 @@ def load(path: str | Path, target: str = "qnx") -> Config:
     run = raw.get("run") or {}
     probe = raw.get("noise_probe", {"args": []})
     reg = raw.get("regression") or {}
+    diag = raw.get("diagnose") or {}
 
     return Config(
         path=path,
@@ -95,4 +98,6 @@ def load(path: str | Path, target: str = "qnx") -> Config:
         tolerance=parse_percent(reg.get("tolerance", "20%")),
         target_name=target,
         target=tgt,
+        trace_mode=str(diag.get("trace", "on-failure")),
+        trace_seconds=int(diag["trace_seconds"]) if diag.get("trace_seconds") else None,
     )
