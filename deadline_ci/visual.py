@@ -58,17 +58,19 @@ def ascii_timeline(tl: dict, task: str, width: int = 64) -> str:
         st = _dominant(tl["state_segments"], a, b)
         st_row.append(_state_char(st[0]) if st else " ")
 
+    done = tl.get("done_ns", tl["response_ns"])
     marks = [" "] * width
-    for pos, ch in ((0, "|"), (tl["period_ns"], "!"), (tl["response_ns"], "^")):
+    for pos, ch in ((0, "|"), (tl["period_ns"], "!"), (done, "^")):
         marks[col(pos)] = ch
+    shown = set(cpu_row)
     name = task[:10]
     lines = [
         f"{'CPU ' + str(tl['cpu']):<11}{''.join(cpu_row)}",
         f"{name:<11}{''.join(st_row)}",
         f"{'':<11}{''.join(marks)}",
-        f"{'':<11}| release   ! deadline (+{fmt_ns(tl['period_ns'])})   ^ done (+{fmt_ns(tl['response_ns'])})",
+        f"{'':<11}| release   ! deadline (+{fmt_ns(tl['period_ns'])})   ^ done (+{fmt_ns(done)})",
         "",
-        "CPU row:   " + "   ".join(f"{c} {lab}" for lab, c in codes.items()),
+        "CPU row:   " + "   ".join(f"{c} {lab}" for lab, c in codes.items() if c in shown),
         f"{name} row: ░ ready, waiting for the CPU   █ running   ▓ blocked   (blank) sleeping",
     ]
     return "\n".join(lines)
@@ -111,13 +113,19 @@ def svg_timeline(tl: dict, task: str, title: str = "") -> str:
         if st == "READY" and xb - xa > 120:
             out.append(f'<text x="{(xa + xb) / 2:.1f}" y="{row_st + rh / 2 + 5}" text-anchor="middle" fill="#3a2a00" '
                        f'font-weight="600">ready, but not running</text>')
+    done = tl.get("done_ns", tl["response_ns"])
     for pos, lab, color, dash in ((0, "release", "#333", ""), (tl["period_ns"], f"deadline +{fmt_ns(tl['period_ns'])}", "#d32f2f", ' stroke-dasharray="6 4"'),
-                                  (tl["response_ns"], f"done +{fmt_ns(tl['response_ns'])}", "#333", ' stroke-dasharray="2 3"')):
+                                  (done, f"done +{fmt_ns(done)}", "#333", ' stroke-dasharray="2 3"')):
         xx = x(pos)
         out.append(f'<line x1="{xx:.1f}" y1="{row_cpu - 14}" x2="{xx:.1f}" y2="{row_st + rh + 8}" stroke="{color}" stroke-width="2"{dash}/>')
         out.append(f'<text x="{xx + 4:.1f}" y="{row_cpu - 18}" fill="{color}" font-size="12">{escape(lab)}</text>')
+    span = (w1 - w0) or 1
+    held = {}
+    for s_, e_, lab, _ in tl["cpu_segments"]:
+        held[lab] = held.get(lab, 0) + (e_ - s_)
+    legend = [(lab, c) for lab, c in colors.items() if held.get(lab, 0) / span >= 0.01]
     lx, ly = 20, 220
-    for lab, color in list(colors.items())[:6]:
+    for lab, color in legend[:6]:
         out.append(f'<rect x="{lx}" y="{ly - 11}" width="14" height="14" fill="{color}"/>'
                    f'<text x="{lx + 20}" y="{ly}" fill="#333">{escape(lab)}</text>')
         lx += 30 + 7.2 * len(lab)

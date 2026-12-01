@@ -73,18 +73,20 @@ def _diagnosis_md(r: dict) -> list:
         n = d.get("misses_analyzed", 0)
         lines += ["", f"**`{d['task']}`** on CPU {d.get('cpu', '?')} — {n} missed deadline(s) analysed from the trace."]
         if d.get("culprits"):
-            lines += ["", f"| Ran on `{d['task']}`'s CPU while it was ready | Priority | CPU time taken | In misses |",
-                      "|---|---|---|---|"]
+            lines += ["", f"| Ran on `{d['task']}`'s CPU while it was ready | Priority | CPU time taken | Per miss | In misses |",
+                      "|---|---|---|---|---|"]
             for c in d["culprits"]:
                 prio = c["priority"] if c.get("priority") is not None else "–"
-                lines.append(f"| `{c['label']}` | {prio} | {fmt_ns(c['ns'])} | {c['misses']}/{n} |")
+                per = fmt_ns(c["ns"] / c["misses"]) if c.get("misses") else "–"
+                lines.append(f"| `{c['label']}` | {prio} | {fmt_ns(c['ns'])} | {per} | {c['misses']}/{n} |")
         if d.get("breakdown_ns") and n:
             parts = " · ".join(f"{k} {fmt_ns(v / n)}" for k, v in d["breakdown_ns"].items())
             lines += ["", f"Average late job, from release to completion: {parts}"]
         for e in d.get("examples", [])[:2]:
             who = ", ".join(f"`{p['label']}` {fmt_ns(p['ns'])}" for p in e["preempted_by"]) or "nobody (see breakdown)"
+            fin = e.get("finished_ns", e["response_ns"])
             lines.append(f"- Job #{e['cycle']} at {e['at_s']:.3f} s into the trace: woke {fmt_ns(e['lateness_ns'])} late, "
-                         f"finished {fmt_ns(e['response_ns'])} after its release — preempted by {who}.")
+                         f"finished {fmt_ns(fin)} after its release — preempted by {who}.")
         tl = next((e["timeline"] for e in d.get("examples", []) if e.get("timeline")), None)
         if tl:
             lines += ["", f"Worst miss, as the kernel saw it (CPU {tl['cpu']}):", "", "```",
@@ -109,7 +111,8 @@ def text(cfg: Config, out: Outcome) -> str:
         rows.append(f"  who stole the deadline? {d['task']} (CPU {d.get('cpu', '?')}), {n} misses analysed from the kernel trace:")
         for c in d.get("culprits", [])[:5]:
             prio = f"prio {c['priority']}" if c.get("priority") is not None else "prio ?"
-            rows.append(f"    {fmt_ns(c['ns']):>10}  {c['label']}  ({prio}, in {c['misses']}/{n} misses)")
+            per = fmt_ns(c["ns"] / c["misses"]) if c.get("misses") else "–"
+            rows.append(f"    {fmt_ns(c['ns']):>10}  ≈{per:>9} per miss  {c['label']}  ({prio}, in {c['misses']}/{n} misses)")
         tl = next((e["timeline"] for e in d.get("examples", []) if e.get("timeline")), None)
         if tl:
             rows.append("")

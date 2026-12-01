@@ -252,6 +252,7 @@ def analyze(trace: Trace, run: dict, max_examples: int = 3) -> list:
                     "window_ns": [rel(lo), rel(hi)],
                     "period_ns": task["period_ns"],
                     "response_ns": r["response_ns"],
+                    "done_ns": rel(r["done_cc"]),  # from the job's original release
                     "lateness_ns": r["lateness_ns"],
                     "cpu_segments": cpu_segs,
                     "state_segments": [[rel(a), rel(b), st] for a, b, st in _state_segments(evs, int(lo), int(hi))],
@@ -261,6 +262,7 @@ def analyze(trace: Trace, run: dict, max_examples: int = 3) -> list:
                 "at_s": round(trace.ns(release - trace.start) / 1e9, 4),
                 "lateness_ns": r["lateness_ns"],
                 "response_ns": r["response_ns"],
+                "finished_ns": round(trace.ns(r["done_cc"] - release)),
                 "skipped": r.get("skipped", 0),
                 "preempted_by": [{"label": label(*who), "ns": round(trace.ns(c))}
                                  for (_, who), c in parts.most_common(3)],

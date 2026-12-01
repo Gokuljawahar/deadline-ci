@@ -127,6 +127,11 @@ class TimelineTests(unittest.TestCase):
         art = ascii_timeline(tl, "controller")
         self.assertIn("L logger (brake-controller)", art)
         self.assertIn("░", art)                       # ready-but-not-running is visible
+        self.assertAlmostEqual(tl["done_ns"], 8_000_000, delta=1000)   # done is measured from the original release
+        cpu_strip = art.splitlines()[0][11:]
+        legend = art.split("CPU row:")[1].split("\n")[0]
+        for code in [part.strip()[0] for part in legend.split("   ") if part.strip()]:
+            self.assertIn(code, cpu_strip)                         # legend lists only what is drawn
         svg = svg_timeline(tl, "controller")
         self.assertTrue(svg.startswith("<svg") and svg.rstrip().endswith("</svg>"))
         self.assertIn("deadline +5.00 ms", svg)
