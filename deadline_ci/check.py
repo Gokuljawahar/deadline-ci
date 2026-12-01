@@ -108,7 +108,8 @@ def _hints(cfg: Config, results: dict, items: list) -> list:
             agg = i.rule.path[1] if len(i.rule.path) > 1 else None
             probe_v = noise.get(f"{agg}_ns") if agg in ("p50", "p99", "max") else None
             if i.status == "fail" and i.rule.kind == "duration" and i.rule.path[0] == "lateness_ns" \
-                    and probe_v is not None and probe_v > i.rule.limit:
+                    and probe_v is not None and probe_v > i.rule.limit \
+                    and (i.measured or 0) <= 2 * probe_v:  # far above the noise = the code, not the machine
                 hints.append(
                     f"The environment alone (noise probe {agg} {fmt_ns(probe_v)}) exceeds the "
                     f"`{i.rule.key}` limit for `{i.rule.task}` — the machine may be the cause, not the code.")

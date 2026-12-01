@@ -24,7 +24,7 @@ noise_probe:                         # measures the environment before the real 
 contracts:
   controller:
     missed_deadlines: 0
-    p99_lateness: 2ms
+    p99_lateness: 3ms                # QEMU noise alone reaches ~2.2 ms p99 (1 ms tick + host)
     max_response: 4500us             # leave 10% headroom before the 5 ms deadline
   logger:
     missed_deadlines: 0
